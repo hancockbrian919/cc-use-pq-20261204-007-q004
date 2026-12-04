@@ -39,7 +39,7 @@ export function acceptRelease(state, actor, raw, ctx) {
   ensure(!Object.values(state.releases).some((r) => r.family === manifest.family && r.version === manifest.version),
     'version_reused', '此台架族的版本号已登记');
   const release = { ...manifest, received: ctx.now, supplier: supplier.id, inspector: verifier.id,
-    artifact, inspection, report, quarantine: null };
+    artifact, inspection, report, quarantine: null, mode: 'full', derivation: null };
   state.releases[release.id] = release;
   return { id: release.id, version: release.version, manifest: release.digest };
 }

@@ -1,4 +1,5 @@
 import { pilotTally, planLive, planOf, slotEntitlement } from '../campaign/plan.mjs';
+import { deltaBaseTrusted, deltaOf } from '../catalog/delta.mjs';
 import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
 import { observationStatus } from '../observations/receipt.mjs';
 import { ensure, fields, named, option, own, page, stamp, time } from '../protocol/value.mjs';
@@ -96,7 +97,6 @@ function eligible(state, actor, raw, at) {
     return { eligible: false, plan: plan.id, station: station.id, reason: error.code, floor: station.floor };
   }
 }
-
 function releaseEvidence(state, actor, raw, at) {
   fields(raw, ['release']);
   permit(state, actor, 'auditor');
@@ -105,14 +105,56 @@ function releaseEvidence(state, actor, raw, at) {
   const inspector = keyOf(state, release.inspector);
   authenticate(release.artifact, supplier.publicKey, 'supplier');
   authenticate(release.inspection, inspector.publicKey, 'inspector');
-  ensure(stamp(release.artifact.body) === release.digest && release.report.manifest === release.digest,
+  const signedManifest = release.mode === 'delta' ? state.deltas[release.id].digest : release.digest;
+  ensure(stamp(release.artifact.body) === signedManifest && release.report.manifest === signedManifest,
     'attestation_binding', '检验凭据未指向原清单');
+  const baseTrusted = deltaBaseTrusted(state, release);
   return { id: release.id, version: release.version, manifest: release.digest, verified: true,
-    eligible: releaseAvailable(state, release), received: release.received, quarantine: release.quarantine,
+    mode: release.mode, eligible: releaseAvailable(state, release), baseTrusted,
+    usable: releaseAvailable(state, release) && baseTrusted,
+    derivation: release.derivation, received: release.received, quarantine: release.quarantine,
     signers: [supplier, inspector].map((key) => ({
       id: key.id, purpose: key.purpose, fingerprint: key.fingerprint, current: keyValid(key, at),
       withdrawal: key.withdrawal,
     })), baseline: release.report.baseline, checks: release.report.checks };
+}
+
+function deltaEvidence(state, actor, raw, at) {
+  fields(raw, ['delta']);
+  permit(state, actor, 'auditor');
+  const record = deltaOf(state, named(raw.delta));
+  const release = releaseOf(state, record.id);
+  const base = releaseOf(state, record.base);
+  const supplier = keyOf(state, record.supplier);
+  const inspector = keyOf(state, record.inspector);
+  authenticate(record.artifact, supplier.publicKey, 'supplier');
+  authenticate(record.inspection, inspector.publicKey, 'inspector');
+  ensure(stamp(record.artifact.body) === record.digest &&
+    record.inspection.body.manifest === record.digest &&
+    record.report.manifest === record.digest &&
+    record.report.resultDigest === record.resultDigest,
+    'attestation_binding', '增量检验凭据未指向原增量清单');
+  ensure(release.digest === record.resultDigest && base.digest === record.baseManifest,
+    'delta_binding', '增量登记与合成结果或底稿摘要不一致');
+  return {
+    id: record.id, version: record.version, family: record.family, mode: 'delta', verified: true,
+    base: { id: base.id, version: base.version, manifest: base.digest, eligible: releaseAvailable(state, base) },
+    result: { id: release.id, version: release.version, manifest: release.digest,
+      eligible: releaseAvailable(state, release), baseTrusted: deltaBaseTrusted(state, release) },
+    changes: record.changes, resultDigest: record.resultDigest,
+    handoff: {
+      fullMembers: base.files.length,
+      shippedMembers: record.changes.adds.length + record.changes.replaces.length,
+      removedMembers: record.changes.deletes.length, resultMembers: release.files.length,
+      fullBytes: base.files.reduce((sum, row) => sum + row.bytes, 0),
+      shippedBytes: record.changes.adds.concat(record.changes.replaces).reduce((sum, row) => sum + row.bytes, 0),
+    },
+    signers: [supplier, inspector].map((key) => ({
+      id: key.id, purpose: key.purpose, fingerprint: key.fingerprint, current: keyValid(key, at),
+      withdrawal: key.withdrawal,
+    })),
+    checks: record.report.checks, quarantine: record.quarantine, received: record.received,
+  };
 }
 
 function plansView(state, actor, raw, at) {
@@ -144,7 +186,7 @@ function isolationView(state, actor, raw) {
 const views = {
   station: stationView, plan: planView, plans: plansView, 'pool-load': loadView,
   'slot-custody': slotCustody, 'station-isolations': isolationView, 'trial-proof': proofView, 'preview-impact': previewImpact,
-  eligibility: eligible, 'release-evidence': releaseEvidence,
+  eligibility: eligible, 'release-evidence': releaseEvidence, 'delta-evidence': deltaEvidence,
 };
 
 export function query(state, actor, document, current) {

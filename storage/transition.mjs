@@ -1,6 +1,7 @@
 import { approvePlan, expandPlan, planOf, submitPlan } from '../campaign/plan.mjs';
 import { activateTrial, stageBundle } from '../campaign/staging.mjs';
 import { acceptRelease } from '../catalog/releases.mjs';
+import { acceptDelta, endorseDelta } from '../catalog/delta.mjs';
 import { cancelPlan, haltExpansion, quarantineKey, quarantineRelease, stopTrial, sweepPool } from '../maintenance/incidents.mjs';
 import { clearStation, isolateStation } from '../maintenance/isolation.mjs';
 import { recoverFactory, unwind } from '../maintenance/recovery.mjs';
@@ -27,6 +28,8 @@ const handlers = {
   'enroll-station': enrollStation,
   'rebind-station': rebindStation,
   'accept-release': acceptRelease,
+  'accept-delta': acceptDelta,
+  'endorse-candidate': endorseDelta,
   'quarantine-release': quarantineRelease,
   'submit-plan': submitPlan,
   'approve-plan': approvePlan,
@@ -53,7 +56,8 @@ export function transition(state, entry) {
     fields(material, ['kind', 'roster']);
     ensure(material.kind === 'initialize', 'initialization', '请先登记台账名册');
     const roster = loadRoster(material.roster);
-    const first = { roster, now, keys: {}, releases: {}, stations: {}, plans: {}, factoryProofs: {}, isolations: {}, clearanceProofs: {} };
+    const first = { roster, now, keys: {}, releases: {}, deltas: {}, endorsements: {},
+      stations: {}, plans: {}, factoryProofs: {}, isolations: {}, clearanceProofs: {} };
     permit(first, actor, 'admin');
     return { state: first, answer: { site: roster.site, status: 'ready' } };
   }

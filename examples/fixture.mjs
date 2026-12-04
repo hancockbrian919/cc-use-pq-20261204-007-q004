@@ -64,6 +64,58 @@ export function plan(release, options = {}) {
     note: '分批启用合成配置', ...options };
 }
 
+// 在已收录全量底稿之上构造只含变化条目的合成增量包。
+export function deltaDocuments(base, id, version, supplier, inspector, edits, options = {}) {
+  const baseManifest = base.action.artifact.body;
+  const baseBuffers = new Map();
+  for (const file of base.files) baseBuffers.set(file.path, Buffer.from(file.content, 'base64'));
+  const adds = [];
+  const replaces = [];
+  const deletes = [];
+  const shipped = [];
+  for (const edit of edits) {
+    const { op, path } = edit;
+    if (op === 'delete') {
+      if (!baseBuffers.has(path)) throw new Error('删除条目不在底稿中: ' + path);
+      baseBuffers.delete(path);
+      deletes.push({ op, path, bytes: 0, sha256: null });
+      continue;
+    }
+    const buffer = Buffer.from(edit.text);
+    const entry = { op, path, bytes: buffer.length, sha256: checksum(buffer) };
+    if (op === 'add') {
+      if (baseBuffers.has(path)) throw new Error('新增条目与底稿重名: ' + path);
+      adds.push(entry);
+    } else {
+      if (!baseBuffers.has(path)) throw new Error('替换条目不在底稿中: ' + path);
+      replaces.push(entry);
+    }
+    baseBuffers.set(path, buffer);
+    shipped.push({ path, content: buffer.toString('base64') });
+  }
+  const byName = (left, right) => left.path.localeCompare(right.path, 'en');
+  adds.sort(byName); replaces.sort(byName); deletes.sort(byName);
+  const resultFiles = [...baseBuffers.entries()].sort(([a], [b]) => a.localeCompare(b, 'en'))
+    .map(([path, buffer]) => ({ path, bytes: buffer.length, sha256: checksum(buffer) }));
+  const signedAt = options.manifest?.signedAt ?? at(7);
+  const resultShape = { id, family: baseManifest.family, version, creator: '合成试制组',
+    signedAt, files: resultFiles };
+  const resultDigest = stamp(resultShape);  const baseDigest = stamp(baseManifest);
+  const manifest = { id, family: baseManifest.family, version, base: base.id,
+    baseManifest: baseDigest, creator: '合成试制组', signedAt,
+    adds, replaces, deletes, resultDigest, ...options.manifest };
+  const report = { delta: id, manifest: stamp(manifest), signedAt: at(8), base: base.id,
+    baseManifest: baseDigest, result: id, resultDigest,
+    measurements: { latency: 18, loss: 2 },
+    checks: ['derivation', 'isolation', 'format', 'startup'].map((check) => ({ check, passed: true })),
+    note: '合成增量的独立检测', ...options.report };
+  const action = { kind: 'accept-delta',
+    artifact: evidence(supplier, 'supplier', manifest),
+    inspection: evidence(inspector, 'inspector', report) };
+  return { id, action, files: shipped, manifest, report, resultDigest,
+    resultFiles, changes: { adds, replaces, deletes } };
+}
+
 export function observation(key, trial, release, channel, seconds, evidenceBody) {
   const body = { trial: trial.trial, station: trial.station, release, nonce: trial.nonce, channel,
     observed: at(seconds), evidence: evidenceBody };

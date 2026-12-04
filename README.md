@@ -21,10 +21,20 @@
 4. 现场人用 observe 提交三种带签名的回证。分别记录配置归属与隔离、时延和丢失率。回证按各自现场时间收录且绑定本次启动标识。到达截止时刻须停止收录。全部通过后，独立批准人用 confirm 确认并提高版本下限。达到试点条件后用 expand-plan 办理扩面。
 5. 观测失败会取消当次试启。扩面后发生观测失败，工作单停止接受后续作业，其他尚未完成的预装或试启回到安全状态。班组也可使用 stop-trial、cancel-plan 和 sweep 收尾。超时仍占用的现场位置在 sweep 实际处理后释放。
 
+## 合成增量配置
+
+供应方可以只交接变化条目，但增量必须与全量底稿同样经过签名和独立检验：
+
+- 管理员用 accept-delta 收录增量包。增量清单要声明适用的完整底稿代号及其确切清单摘要（baseManifest）、新增 adds、替换 replaces、删除 deletes 三类变化，以及合成后的完整结果清单摘要 resultDigest。只看到一个版本号而无法核对确切底稿来源时拒绝办理；针对另一底稿算出的增量即使版本号相同也不能套用，合成结果对不上即拒绝。
+- 独立检验证除原有隔离、格式、启动检查外，还须包含 derivation 派生核对，并绑定同一增量、底稿与合成结果。系统在收录时本地重放增量（新增不得重名、替换必须变化、删除必须存在），核对合成结果与声明摘要一致，并返回 handoff 交接量对照（全量条目/字节与实际交接条目/字节）。全量配置交付仍由 accept-release 原样支持，两类版本以 mode 区分。
+- stage 办理增量预装时只核对实际交接的变化条目字节与摘要，并拒绝把已删除条目留在候选结果内；槽位记录最终结果清单摘要与派生来源。工作单 submit-plan、approve-plan 要求结果自身及其底稿都仍可信。
+- 预装以后底稿可能被隔离或撤信。管理员的 quarantine-release、withdraw-key 会沿派生关系传导到所有以失信底稿合成的增量结果，并冻结相关工作单。若候选已经形成具有独立检验证据的完整结果，独立批准人可用 endorse-candidate 背书，背书人须独立于工作单申请与预装人员，证据全局唯一；背书候选在底稿失信后保留，可在窗口内继续试启与复核（回证和 confirm 走 trialAllowed 豁免），试启回证记录 trustBasis 为 endorsed。仍依赖已不可信内容且无背书的候选不能启用，只能撤回；没有相应批准更换底稿的，须重办工作单。结果自身签名资格失效时背书不能挽救，候选一律撤回。
+- 查询用 delta-evidence 核对增量签名、底稿来源、三类差异、交接量与合成结果；release-evidence 对增量版本额外给出 mode、derivation、baseTrusted 与 usable；slot-custody 显示槽位版本的合成来路。旧版本的历史检验证据在撤信或隔离后仍可追查，现时可用性单独标注。inspect 会重放全部增量合成并核对背书挂接关系。
+
 ## 隔离与证据
 
 - 管理员能用 withdraw-key 撤回签名资格，或用 quarantine-release 隔离版本。preview-impact 可先查看对工作单和启动槽位的影响。签名资格自然到期时，窗口内已合法收录的供应与检验证继续提供历史签名依据。主动撤信会影响先前签发的相关版本。
 - 已确认的旧槽位可作为合格的恢复位置。没有可信槽位时将台架标为阻塞。recover-factory 以独立凭据记载工厂恢复，仍保留原先已确认的版本下限。台架签名资格失效后可由批准人按 rebind-station 办理换钥。
 - 批准人使用 isolate-station 暂停单台台架办理更新。另一名批准人使用 clear-station 解除暂停，需要带当前设备签名、暂停记录和可信槽位的现场凭据。
-- 查询文档包含 view 与 args。可查询 station、plan、plans、eligibility、pool-load 与 station-isolations。带分页的结果用 after 与 limit 读取。审计人员通过 release-evidence、trial-proof 和 slot-custody 分别核对收录签名、现场回证以及槽位的原批准来路。历史上确实收到的证据得到保留，现时可用性单独核查。
+- 查询文档包含 view 与 args。可查询 station、plan、plans、eligibility、pool-load、station-isolations 与 delta-evidence。带分页的结果用 after 与 limit 读取。审计人员通过 release-evidence、delta-evidence、trial-proof 和 slot-custody 分别核对收录签名、增量派生与交接量、现场回证以及槽位的原批准来路。历史上确实收到的证据得到保留，现时可用性单独核查。
 - audit 会核对原流水及派生状态，rebuild 可依据原流水修复派生状态，inspect 检查业务关联。独立保存 audit 返回的 seq 和 hash，作为 export / restore 的可信检查点。as-of 可按较早流水位置查询当时的状态。相同人员以原请求号与原材料重试会得到原办理结果。

@@ -1,22 +1,23 @@
 import { checksum, digest, encoded, ensure, fields, int, list, named, order, phrase, stamp, time } from '../protocol/value.mjs';
 
 export const maxBundleBytes = 64 * 1024;
-const maxItemBytes = 24 * 1024;
+export const maxItemBytes = 24 * 1024;
+export const maxMembers = 32;
 
-function fileId(value) {
+export function fileId(value) {
   ensure(typeof value === 'string' && /^(?:[a-z][a-z0-9-]{0,23}\/){0,2}[a-z][a-z0-9-]{0,32}\.cfg$/.test(value),
     'member_name', '仅支持规范的合成 cfg 条目标识');
   return value;
 }
 
-function member(raw) {
+export function member(raw) {
   fields(raw, ['path', 'bytes', 'sha256']);
   return { path: fileId(raw.path), bytes: int(raw.bytes, 1, maxItemBytes), sha256: digest(raw.sha256) };
 }
 
 export function parseManifest(raw) {
   fields(raw, ['id', 'family', 'version', 'creator', 'signedAt', 'files']);
-  const files = list(raw.files, 1, 32, member, (row) => row.path);
+  const files = list(raw.files, 1, maxMembers, member, (row) => row.path);
   ensure(files.every((row, index) => index === 0 || order(files[index - 1].path, row.path) < 0),
     'member_order', '清单条目需要按名称排序');
   ensure(files.reduce((sum, row) => sum + row.bytes, 0) <= maxBundleBytes, 'bundle_size', '合成配置包超过限额');

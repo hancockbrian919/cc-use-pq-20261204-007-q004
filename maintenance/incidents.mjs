@@ -1,4 +1,5 @@
-import { freezePlan, planOf, planLive } from '../campaign/plan.mjs';
+import { freezePlan, planOf, trialAllowed } from '../campaign/plan.mjs';
+import { affectedClosure, candidateShielded } from '../catalog/delta.mjs';
 import { releaseAvailable, releaseOf, suspendRelease } from '../catalog/releases.mjs';
 import { ensure, fields, own, page, phrase } from '../protocol/value.mjs';
 import { stationKeyUsable, availableSlot, stationOf, stationRole } from '../stations/slots.mjs';
@@ -6,7 +7,8 @@ import { withdrawKey } from '../trust/keys.mjs';
 import { permit, poolOf } from '../trust/scope.mjs';
 import { protectActiveSlot, unwind } from './recovery.mjs';
 
-function impact(state, actor, ctx, cause, affected = new Set(), stationKey = null) {
+function impact(state, actor, ctx, cause, roots = new Set(), stationKey = null) {
+  const affected = affectedClosure(state, roots);
   const work = [];
   for (const plan of Object.values(state.plans)) {
     if (affected.has(plan.release) && freezePlan(plan, actor, ctx.now, cause.code, cause.note)) work.push(plan.id);
@@ -16,8 +18,9 @@ function impact(state, actor, ctx, cause, affected = new Set(), stationKey = nul
     const active = station.boot ? station.slots[station.boot] : null;
     const candidate = station.reservation ? station.slots[station.reservation.slot] : null;
     const cannotUseBase = station.trial && !availableSlot(state, station.slots[station.trial.previous]);
+    const shielded = candidateShielded(state, station, affected);
     const changes = [];
-    if (candidate && (affected.has(candidate.release) || station.key === stationKey || cannotUseBase ||
+    if (!shielded && candidate && (affected.has(candidate.release) || station.key === stationKey || cannotUseBase ||
       (active && !station.trial && affected.has(active.release)))) {
       changes.push(unwind(state, station, { ...ctx, actor }, cause));
     }
@@ -82,7 +85,7 @@ export function stopTrial(state, actor, raw, ctx) {
 function scheduledCause(state, station, now) {
   if (!station.reservation) return null;
   const plan = planOf(state, station.reservation.plan);
-  if (!planLive(state, plan, now)) return 'plan-closed';
+  if (!trialAllowed(state, plan, station, now)) return 'plan-closed';
   if (station.trial && station.trial.deadline <= now) return 'trial-timeout';
   if (!stationKeyUsable(state, station, now)) return 'station-key-inactive';
   return null;

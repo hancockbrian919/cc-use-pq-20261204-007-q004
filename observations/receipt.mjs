@@ -1,5 +1,5 @@
 import { releaseOf } from '../catalog/releases.mjs';
-import { planLive, planOf, recordProgress } from '../campaign/plan.mjs';
+import { planOf, recordProgress, trialAllowed } from '../campaign/plan.mjs';
 import { parseEnvelope } from '../protocol/signature.mjs';
 import { digest, ensure, fields, flag, int, named, option, own, phrase, stamp, time } from '../protocol/value.mjs';
 import { stationKeyUsable, stationOf, stationRole } from '../stations/slots.mjs';
@@ -45,7 +45,7 @@ export function recordObservation(state, actor, raw, ctx) {
     'trial_clock', '回证现场时间或收录时间超出试启窗口');
   ensure(!own(trial.samples, entry.channel), 'trial_duplicate', '同一启动通道已收录回证');
   const plan = planOf(state, trial.plan);
-  ensure(planLive(state, plan, ctx.now), 'trial_state', '试启已停止接收现场证据');
+  ensure(trialAllowed(state, plan, station, ctx.now), 'trial_state', '试启已停止接收现场证据');
   const signer = trustedEnvelope(state, envelope, 'station', station.family, entry.observed, ctx.now, station.key);
   const family = familyOf(state, station.family);
   const release = releaseOf(state, trial.release);
@@ -72,7 +72,7 @@ export function confirmTrial(state, actor, raw, ctx) {
   ensure(actor !== trial.actor && actor !== entry.stagedBy && actor !== plan.owner &&
     !Object.values(trial.samples).some((sample) => sample.actor === actor),
   'confirmation_independent', '试启复核人员须独立于预装、现场回证及工作单申请');
-  ensure(ctx.now < trial.deadline && planLive(state, plan, ctx.now) &&
+  ensure(ctx.now < trial.deadline && trialAllowed(state, plan, station, ctx.now) &&
     stationKeyUsable(state, station, ctx.now) && observationStatus(trial).complete,
     'confirmation_evidence', '现场证据不足或已过复核窗口');
   const slot = station.slots[trial.slot];

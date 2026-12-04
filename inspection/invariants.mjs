@@ -1,3 +1,4 @@
+import { applyDelta } from '../catalog/delta.mjs';
 import { releaseAvailable } from '../catalog/releases.mjs';
 import { availableSlot } from '../stations/slots.mjs';
 import { own, stamp } from '../protocol/value.mjs';
@@ -75,6 +76,49 @@ function planIssues(state, plan, issue) {
   }
 }
 
+function deltaIssues(state, issue) {
+  for (const record of Object.values(state.deltas)) {
+    const release = own(state.releases, record.id);
+    const base = own(state.releases, record.base);
+    if (!release || release.mode !== 'delta' || !base || base.digest !== record.baseManifest ||
+      release.derivation.base !== record.base || release.derivation.delta !== record.id) {
+      issue('delta_link');
+      continue;
+    }
+    const delta = {
+      id: record.id, family: record.family, version: record.version, creator: release.creator,
+      signedAt: record.signedAt, signedAtText: new Date(record.signedAt).toISOString(),
+      adds: record.changes.adds, replaces: record.changes.replaces,
+      deletes: record.changes.deletes, resultDigest: record.resultDigest,
+    };
+    let result;
+    try {
+      result = applyDelta(base, delta);
+    } catch {
+      issue('delta_apply');
+      continue;
+    }
+    if (stamp(result) !== record.resultDigest || stamp(result) !== release.digest ||
+      stamp(result.files) !== stamp(release.files)) issue('delta_result');
+  }
+  for (const endorsement of Object.values(state.endorsements)) {
+    const plan = own(state.plans, endorsement.plan);
+    const station = own(state.stations, endorsement.station);
+    const progress = plan?.progress[endorsement.station];
+    if (!plan || !station || plan.release !== endorsement.release ||
+      own(state.releases, endorsement.base)?.id !== endorsement.base) {
+      issue('endorsement_link');
+      continue;
+    }
+    // 候选仍在办时背书必须双向挂接；候选已撤回或已结后，仅历史记录留存。
+    const active = station.reservation?.plan === endorsement.plan;
+    if (active && (station.reservation.endorsement !== endorsement.id ||
+      progress?.endorsement?.id !== endorsement.id)) {
+      issue('endorsement_link');
+    }
+  }
+}
+
 export function inspectState(state, actor) {
   permit(state, actor, 'auditor');
   const issues = [];
@@ -84,6 +128,7 @@ export function inspectState(state, actor) {
     stationIssues(state, station, highest.get(station.id) ?? 0, collect(station.id));
   }
   for (const plan of Object.values(state.plans)) planIssues(state, plan, collect(plan.id));
+  deltaIssues(state, collect('catalog'));
   for (const isolation of Object.values(state.isolations)) {
     const station = own(state.stations, isolation.station);
     const current = station?.isolation === isolation.id;

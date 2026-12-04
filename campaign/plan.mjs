@@ -1,3 +1,4 @@
+import { deltaBaseTrusted } from '../catalog/delta.mjs';
 import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
 import { digest, ensure, fields, indexed, int, names, own, phrase, stamp, time } from '../protocol/value.mjs';
 import { stationOf } from '../stations/slots.mjs';
@@ -9,10 +10,15 @@ export function planOf(state, id) {
   return indexed(state.plans, id, 'plan', '工作单');
 }
 
+export function releaseUsableForPlan(state, release) {
+  return releaseAvailable(state, release) && deltaBaseTrusted(state, release);
+}
+
 function proposal(state, raw, now) {
   const pool = poolOf(state, raw.pool);
   const release = releaseOf(state, raw.release);
-  ensure(pool.family === release.family && releaseAvailable(state, release), 'plan_release', '工作单版本不适用于此班组');
+  ensure(pool.family === release.family && releaseUsableForPlan(state, release),
+    'plan_release', '工作单版本或其底稿不适用于此班组');
   const cohort = names(raw.stations, 2, 30);
   const pilots = names(raw.pilots, 1, cohort.length - 1);
   ensure(pilots.every((key) => cohort.includes(key)) &&
@@ -43,8 +49,8 @@ export function approvePlan(state, actor, raw, ctx) {
   const plan = planOf(state, raw.plan);
   permit(state, actor, 'controller', plan.pool);
   ensure(actor !== plan.owner && !plan.approval && !plan.freeze, 'plan_independent', '须独立批准且工作单可办理');
-  ensure(ctx.now < plan.ends && releaseAvailable(state, releaseOf(state, plan.release)),
-    'plan_release', '原计划窗口或版本已不可用');
+  ensure(ctx.now < plan.ends && releaseUsableForPlan(state, releaseOf(state, plan.release)),
+    'plan_release', '原计划窗口或版本底稿已不可用');
   ensure(digest(raw.fingerprint) === plan.fingerprint, 'plan_fingerprint', '批准范围与工作单不符');
   plan.approval = { actor, at: ctx.now, note: phrase(raw.note) };
   return { id: plan.id, state: 'approved', fingerprint: plan.fingerprint };
@@ -52,7 +58,19 @@ export function approvePlan(state, actor, raw, ctx) {
 
 export function planLive(state, plan, now) {
   return Boolean(plan.approval && !plan.freeze && plan.starts <= now && now < plan.ends &&
-    releaseAvailable(state, releaseOf(state, plan.release)));
+    releaseUsableForPlan(state, releaseOf(state, plan.release)));
+}
+
+// 已形成独立复核背书的候选，即使底稿失去信任、工作单被冻结，仍可完成自身试启与复核。
+export function trialAllowed(state, plan, station, now) {
+  if (planLive(state, plan, now)) return true;
+  const release = releaseOf(state, plan.release);
+  const endorsementId = station.reservation?.endorsement;
+  const endorsement = endorsementId ? own(state.endorsements, endorsementId) : null;
+  const endorsed = endorsement && endorsement.release === release.id &&
+    endorsement.station === station.id && endorsement.plan === plan.id;
+  return Boolean(plan.approval && endorsed && plan.starts <= now && now < plan.ends &&
+    releaseAvailable(state, release) && !deltaBaseTrusted(state, release));
 }
 
 export function pilotTally(plan) {
